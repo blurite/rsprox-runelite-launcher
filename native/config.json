@@ -1,0 +1,7 @@
+{
+  "vmArgs": [
+    "-Xmx768m",
+    "-Xss2m",
+    "-XX:CompileThreshold=1500"
+  ]
+}

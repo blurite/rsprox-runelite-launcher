@@ -70,13 +70,7 @@ class PackrConfig
 			vmArgs.add("-Djava.net.preferIPv4Stack=true");
 		}
 
-		Map<String, String> env = getEnv(bootstrap);
-
-		patch(config ->
-		{
-			config.put("vmArgs", vmArgs);
-			config.put("env", env);
-		});
+		patch(config -> config.put("vmArgs", vmArgs));
 	}
 
 	static void patch(Consumer<Map> configConsumer)
@@ -152,7 +146,7 @@ class PackrConfig
 
 	private static String[] getVmArgs(Bootstrap bootstrap)
 	{
-		return Launcher.isJava17() ? getArgsJvm17(bootstrap) : getArgsJvm11(bootstrap);
+		return getArgsJvm17(bootstrap);
 	}
 
 	private static String[] getArgsJvm17(Bootstrap bootstrap)
@@ -167,36 +161,6 @@ class PackrConfig
 				return args != null ? args : bootstrap.getLauncherJvm17Arguments();
 			default:
 				return bootstrap.getLauncherJvm17Arguments();
-		}
-	}
-
-	private static String[] getArgsJvm11(Bootstrap bootstrap)
-	{
-		switch (OS.getOs())
-		{
-			case Windows:
-				String[] args = bootstrap.getLauncherJvm11WindowsArguments();
-				return args != null ? args : bootstrap.getLauncherJvm11Arguments();
-			case MacOS:
-				args = bootstrap.getLauncherJvm11MacArguments();
-				return args != null ? args : bootstrap.getLauncherJvm11Arguments();
-			default:
-				return bootstrap.getLauncherJvm11Arguments();
-		}
-	}
-
-	private static Map<String, String> getEnv(Bootstrap bootstrap)
-	{
-		switch (OS.getOs())
-		{
-			case Windows:
-				return bootstrap.getLauncherWindowsEnv();
-			case MacOS:
-				return bootstrap.getLauncherMacEnv();
-			case Linux:
-				return bootstrap.getLauncherLinuxEnv();
-			default:
-				return null;
 		}
 	}
 }

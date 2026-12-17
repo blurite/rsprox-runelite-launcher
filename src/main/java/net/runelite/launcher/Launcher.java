@@ -112,8 +112,10 @@ public class Launcher
 
 	private static HttpClient httpClient;
 
-	public static void main(String[] args)
+	private static OptionSet parseArgs(String[] args)
 	{
+		args = parseApplicationURI(args);
+
 		OptionParser parser = new OptionParser(false);
 		parser.allowsUnrecognizedOptions();
 		parser.accepts("postinstall", "Perform post-install tasks");
@@ -181,6 +183,27 @@ public class Launcher
 			}
 			System.exit(0);
 		}
+
+		return options;
+	}
+
+	private static String[] parseApplicationURI(String[] args)
+	{
+		// runelite-jav://oldschool2.runescape.com:80/jav_config.ws
+		if (args.length > 0 && args[0].startsWith("runelite-jav://"))
+		{
+			log.info("Launched using URI {}", args[0]);
+			return new String[]{
+				"--jav_config", args[0].replace("runelite-jav", "http")
+			};
+		}
+
+		return args;
+	}
+
+	public static void main(String[] args)
+	{
+		final OptionSet options = parseArgs(args);
 
 		if (options.has("configure"))
 		{
@@ -348,13 +371,6 @@ public class Launcher
 			catch (IOException | VerificationException | CertificateException | SignatureException | InvalidKeyException | NoSuchAlgorithmException ex)
 			{
 				log.error("error fetching bootstrap", ex);
-
-				String extract = CertPathExtractor.extract(ex);
-				if (extract != null)
-				{
-					log.error("untrusted certificate chain: {}", extract);
-				}
-
 				SwingUtilities.invokeLater(() -> FatalErrorDialog.showNetErrorWindow("downloading the bootstrap", ex));
 				return;
 			}
@@ -660,6 +676,7 @@ public class Launcher
 		HttpRequest bootstrapReq = HttpRequest.newBuilder()
 			.uri(URI.create(bootstrap))
 			.header("User-Agent", USER_AGENT)
+			.header("Accept-Encoding", "gzip")
 			.GET()
 			.build();
 
@@ -673,7 +690,7 @@ public class Launcher
 
 		try
 		{
-			bootstrapResp = httpClient.send(bootstrapReq, HttpResponse.BodyHandlers.ofByteArray());
+			bootstrapResp = httpClient.send(bootstrapReq, GzipBodyHandler.ofByteArray());
 			bootstrapSigResp = httpClient.send(bootstrapSigReq, HttpResponse.BodyHandlers.ofByteArray());
 		}
 		catch (InterruptedException ex)
@@ -1108,12 +1125,6 @@ public class Launcher
 		{
 			throw new VerificationException("Unable to verify resource " + path + " - expected " + hash + " got " + hashCode.toString());
 		}
-	}
-
-	static boolean isJava17()
-	{
-		// 16 has the same module restrictions as 17, so we'll use the 17 settings for it
-		return Runtime.version().feature() >= 16;
 	}
 
 	private static void postInstall(LauncherSettings settings)

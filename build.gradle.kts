@@ -47,7 +47,7 @@ repositories {
 }
 
 group = "net.runelite"
-version = "2.7.4-SNAPSHOT"
+version = "2.8.2-SNAPSHOT"
 description = "RuneLite Launcher"
 
 dependencies {
@@ -79,7 +79,7 @@ dependencies {
 allprojects {
     plugins.withType<KotlinPluginWrapper> {
         kotlin {
-            jvmToolchain(11)
+            jvmToolchain(17)
             explicitApi()
         }
     }
@@ -95,27 +95,12 @@ buildscript {
 
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
-    options.release.set(11)
+    options.release.set(17)
 }
 
 tasks.withType<AbstractArchiveTask>().configureEach {
     isPreserveFileTimestamps = false
     isReproducibleFileOrder = true
-}
-
-sourceSets.create("java8") {
-    java.srcDirs("src/main/java8")
-}
-
-tasks.jar {
-    from(sourceSets["java8"].output)
-    duplicatesStrategy = DuplicatesStrategy.WARN
-}
-
-tasks.getByName<JavaCompile>("compileJava8Java") {
-    options.release.unset()
-    sourceCompatibility = "1.8"
-    targetCompatibility = "1.8"
 }
 
 tasks {
@@ -175,7 +160,6 @@ tasks.register<Copy>("filterOsx") {
 
 tasks.shadowJar {
     from(sourceSets.main.get().output)
-    from(sourceSets.getByName("java8").output)
     minimize {
         exclude(dependency("ch.qos.logback:.*:.*"))
     }

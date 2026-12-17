@@ -36,6 +36,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.SimpleFileVisitor;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.LocalTime;
@@ -64,21 +65,120 @@ import org.w3c.dom.NodeList;
 @Slf4j
 class Updater
 {
-	private static final String RUNELITE_APP = "/Applications/RuneLite.app";
-
 	static void update(Bootstrap bootstrap, LauncherSettings launcherSettings, String[] args)
 	{
-		if (OS.getOs() == OS.OSType.Windows)
+		var update = findAvailableUpdate(bootstrap);
+		if (update == null)
 		{
-			updateWindows(bootstrap, launcherSettings, args);
+			return;
 		}
-		else if (OS.getOs() == OS.OSType.MacOS)
+
+		final boolean noupdate = launcherSettings.isNoupdates();
+		if (noupdate)
 		{
-			updateMacos(bootstrap, launcherSettings, args);
+			log.info("Skipping update {} due to noupdate being set", update.getVersion());
+			return;
+		}
+
+		if (System.getenv("RUNELITE_UPGRADE") != null)
+		{
+			log.info("Skipping update {} due to launching from an upgrade", update.getVersion());
+			return;
+		}
+
+		switch (OS.getOs())
+		{
+			case Windows:
+				updateWindows(update, args);
+				break;
+			case MacOS:
+				updateMacos(update, args);
+				break;
+			case Linux:
+				updateLinux(update, args);
+				break;
 		}
 	}
 
-	private static void updateMacos(Bootstrap bootstrap, LauncherSettings launcherSettings, String[] args)
+	private static void updateLinux(Update newestUpdate, String[] args)
+	{
+		var appimage = System.getenv("APPIMAGE");
+		if (appimage == null)
+		{
+			log.debug("Skipping update check due to not running from appimage");
+			return;
+		}
+
+		log.debug("Running from appimage");
+
+		var settings = LauncherSettings.loadSettings();
+		if (checkBackoff(settings, newestUpdate))
+		{
+			return;
+		}
+
+		// check if rollout allows this update
+		if (newestUpdate.getRollout() > 0. && Math.random() > newestUpdate.getRollout())
+		{
+			log.info("Skipping update {} due to rollout", newestUpdate.getVersion());
+			return;
+		}
+
+		// from here and below the update will be attempted. update settings early so a failed
+		// download counts as an attempt.
+		settings.lastUpdateAttemptTime = System.currentTimeMillis();
+		settings.lastUpdateHash = newestUpdate.getHash();
+		settings.lastUpdateAttemptNum++;
+		LauncherSettings.saveSettings(settings);
+
+		try
+		{
+			log.info("Downloading launcher {} from {}", newestUpdate.getVersion(), newestUpdate.getUrl());
+
+			var file = Files.createTempFile("rlupdate", "AppImage");
+			try (OutputStream fout = Files.newOutputStream(file))
+			{
+				final var name = newestUpdate.getName();
+				final var size = newestUpdate.getSize();
+				try
+				{
+					download(newestUpdate.getUrl(), newestUpdate.getHash(), (completed) ->
+							SplashScreen.stage(.07, 1., null, name, completed, size, true),
+						fout);
+				}
+				catch (VerificationException e)
+				{
+					log.error("unable to verify update", e);
+					file.toFile().delete();
+					return;
+				}
+			}
+
+			// point of no return
+			Path appimagePath = Path.of(appimage);
+			log.debug("Installing new appinage to {}", appimage);
+			var permissions = Files.getPosixFilePermissions(appimagePath);
+			Files.move(file.toAbsolutePath(), appimagePath, StandardCopyOption.REPLACE_EXISTING);
+			Files.setPosixFilePermissions(appimagePath, permissions);
+
+			log.debug("Done! Launching...");
+
+			List<String> launchCmd = new ArrayList<>(args.length + 1);
+			launchCmd.add(appimagePath.toAbsolutePath().toString());
+			launchCmd.addAll(Arrays.asList(args));
+			var pb = new ProcessBuilder(launchCmd);
+			pb.environment().put("RUNELITE_UPGRADE", "1");
+			pb.start();
+
+			System.exit(0);
+		}
+		catch (Exception e)
+		{
+			log.error("error performing upgrade", e);
+		}
+	}
+
+	private static void updateMacos(Update newestUpdate, String[] args)
 	{
 		ProcessHandle current = ProcessHandle.current();
 		var command = current.info().command();
@@ -88,54 +188,34 @@ class Updater
 			return;
 		}
 
-		Path path = Paths.get(command.get());
+		Path runeliteBin = Paths.get(command.get());
 
 		// on macOS packr changes the cwd to the resource directory prior to launching the JVM,
 		// causing current.info().command() to return /Applications/RuneLite.app/Contents/Resources/./RuneLite
 		// despite the executable really being at /Applications/RuneLite.app/Contents/MacOS/RuneLite
-		path = path.normalize()
-			.resolveSibling(Path.of("..", "MacOS", path.getFileName().toString()))
-			.normalize();
+		runeliteBin = runeliteBin.normalize()
+			.resolveSibling(Path.of("..", "MacOS", runeliteBin.getFileName().toString()))
+			.normalize()
+			.toAbsolutePath();
 
-		if (!path.getFileName().toString().equals(LAUNCHER_EXECUTABLE_NAME_OSX) || !path.startsWith(RUNELITE_APP))
+		Path appDir = runeliteBin.resolve(Path.of("..", "..", ".."))
+			.normalize()
+			.toAbsolutePath();
+
+		log.debug("runeliteBin: {} appDir: {}", runeliteBin, appDir);
+
+		if (!runeliteBin.getFileName().toString().equals(LAUNCHER_EXECUTABLE_NAME_OSX) || !"RuneLite.app".equals(appDir.getFileName().toString()))
 		{
-			log.debug("Skipping update check due to not running from installer, command is {}",
+			log.debug("Skipping update check due to not running from RuneLite.App, command is {}",
 				command.get());
 			return;
 		}
 
-		log.debug("Running from installer");
+		log.debug("Running from RuneLite.app");
 
-		var newestUpdate = findAvailableUpdate(bootstrap);
-		if (newestUpdate == null)
-		{
-			return;
-		}
-
-		final boolean noupdate = launcherSettings.isNoupdates();
-		if (noupdate)
-		{
-			log.info("Skipping update {} due to noupdate being set", newestUpdate.getVersion());
-			return;
-		}
-
-		if (System.getenv("RUNELITE_UPGRADE") != null)
-		{
-			log.info("Skipping update {} due to launching from an upgrade", newestUpdate.getVersion());
-			return;
-		}
-
-		// launcherSettings have the OptionSet applied to them, so we don't want to write them back to disk.
-		// Load a copy for updating the last update attempt
 		var settings = LauncherSettings.loadSettings();
-		var hours = 1 << Math.min(9, settings.lastUpdateAttemptNum); // 512 hours = ~21 days
-		if (newestUpdate.getHash().equals(settings.lastUpdateHash)
-			&& Instant.ofEpochMilli(settings.lastUpdateAttemptTime).isAfter(Instant.now().minus(hours, ChronoUnit.HOURS)))
+		if (checkBackoff(settings, newestUpdate))
 		{
-			log.info("Previous upgrade attempt to {} was at {} (backoff: {} hours), skipping", newestUpdate.getVersion(),
-				// logback logs are in local time, so use that to match it
-				LocalTime.from(Instant.ofEpochMilli(settings.lastUpdateAttemptTime).atZone(ZoneId.systemDefault())),
-				hours);
 			return;
 		}
 
@@ -203,14 +283,19 @@ class Updater
 			try (var in = process.getInputStream())
 			{
 				mountPoint = parseHdiutilPlist(in);
+				if (mountPoint == null)
+				{
+					log.error("unable to determine dmg mount point");
+					return;
+				}
 			}
 
 			// point of no return
-			log.debug("Removing old install from {}", RUNELITE_APP);
-			delete(Path.of(RUNELITE_APP));
+			log.debug("Removing old install from {}", appDir);
+			delete(appDir);
 
 			log.debug("Copying new install from {}", mountPoint);
-			copy(Path.of(mountPoint, "RuneLite.app"), Path.of(RUNELITE_APP));
+			copy(Path.of(mountPoint, "RuneLite.app"), appDir);
 
 			log.debug("Unmounting dmg");
 			pb = new ProcessBuilder(
@@ -223,7 +308,7 @@ class Updater
 			log.debug("Done! Launching...");
 
 			List<String> launchCmd = new ArrayList<>(args.length + 1);
-			launchCmd.add(path.toAbsolutePath().toString());
+			launchCmd.add(runeliteBin.toAbsolutePath().toString());
 			launchCmd.addAll(Arrays.asList(args));
 			pb = new ProcessBuilder(launchCmd);
 			pb.environment().put("RUNELITE_UPGRADE", "1");
@@ -278,7 +363,7 @@ class Updater
 		return null;
 	}
 
-	private static void updateWindows(Bootstrap bootstrap, LauncherSettings launcherSettings, String[] args)
+	private static void updateWindows(Update newestUpdate, String[] args)
 	{
 		ProcessHandle current = ProcessHandle.current();
 		if (current.info().command().isEmpty())
@@ -310,36 +395,9 @@ class Updater
 
 		log.debug("Running from installer");
 
-		var newestUpdate = findAvailableUpdate(bootstrap);
-		if (newestUpdate == null)
-		{
-			return;
-		}
-
-		final boolean noupdate = launcherSettings.isNoupdates();
-		if (noupdate)
-		{
-			log.info("Skipping update {} due to noupdate being set", newestUpdate.getVersion());
-			return;
-		}
-
-		if (System.getenv("RUNELITE_UPGRADE") != null)
-		{
-			log.info("Skipping update {} due to launching from an upgrade", newestUpdate.getVersion());
-			return;
-		}
-
-		// launcherSettings have the OptionSet applied to them, so we don't want to write them back to disk.
-		// Load a copy for updating the last update attempt
 		var settings = LauncherSettings.loadSettings();
-		var hours = 1 << Math.min(9, settings.lastUpdateAttemptNum); // 512 hours = ~21 days
-		if (newestUpdate.getHash().equals(settings.lastUpdateHash)
-			&& Instant.ofEpochMilli(settings.lastUpdateAttemptTime).isAfter(Instant.now().minus(hours, ChronoUnit.HOURS)))
+		if (checkBackoff(settings, newestUpdate))
 		{
-			log.info("Previous upgrade attempt to {} was at {} (backoff: {} hours), skipping", newestUpdate.getVersion(),
-				// logback logs are in local time, so use that to match it
-				LocalTime.from(Instant.ofEpochMilli(settings.lastUpdateAttemptTime).atZone(ZoneId.systemDefault())),
-				hours);
 			return;
 		}
 
@@ -491,6 +549,21 @@ class Updater
 			log.warn("unable to get install rollout", ex);
 		}
 		return Math.random();
+	}
+
+	private static boolean checkBackoff(LauncherSettings settings, Update update)
+	{
+		var hours = update.getRetry() > -1 ? update.getRetry() : (1 << Math.min(8, settings.lastUpdateAttemptNum)); // 256 hours = ~10 days
+		if (update.getHash().equals(settings.lastUpdateHash)
+			&& Instant.ofEpochMilli(settings.lastUpdateAttemptTime).isAfter(Instant.now().minus(hours, ChronoUnit.HOURS)))
+		{
+			log.info("Previous upgrade attempt to {} was at {} (backoff: {} hours), skipping", update.getVersion(),
+				// logback logs are in local time, so use that to match it
+				LocalTime.from(Instant.ofEpochMilli(settings.lastUpdateAttemptTime).atZone(ZoneId.systemDefault())),
+				hours);
+			return true;
+		}
+		return false;
 	}
 
 	// https://stackoverflow.com/a/27917071

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2022, Adam <Adam@sigterm.info>
+ * Copyright (c) 2026, Adam <Adam@sigterm.info>
  * All rights reserved.
  *
  * Redistribution and use in source and binary forms, with or without
@@ -24,11 +24,40 @@
  */
 package net.runelite.launcher;
 
-public class CertPathExtractor
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.net.http.HttpResponse;
+import java.util.zip.GZIPInputStream;
+
+class GzipBodyHandler
 {
-	static String extract(Throwable ex)
+	public static HttpResponse.BodyHandler<byte[]> ofByteArray()
 	{
-		// see the corresponding version in java8/
-		return null;
+		return responseInfo ->
+		{
+			boolean isGzip = responseInfo.headers()
+				.allValues("Content-Encoding")
+				.contains("gzip");
+
+			return HttpResponse.BodySubscribers.mapping(
+				HttpResponse.BodySubscribers.ofByteArray(),
+				bytes ->
+				{
+					if (!isGzip)
+					{
+						return bytes;
+					}
+					try (GZIPInputStream gis = new GZIPInputStream(new ByteArrayInputStream(bytes)))
+					{
+						return gis.readAllBytes();
+					}
+					catch (IOException e)
+					{
+						throw new UncheckedIOException(e);
+					}
+				}
+			);
+		};
 	}
 }
