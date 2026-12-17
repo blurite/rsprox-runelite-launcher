@@ -47,7 +47,7 @@ repositories {
 }
 
 group = "net.runelite"
-version = "2.8.2-SNAPSHOT"
+version = "2.8.1"
 description = "RuneLite Launcher"
 
 dependencies {
