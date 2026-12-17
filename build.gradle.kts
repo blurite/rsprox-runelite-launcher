@@ -162,6 +162,7 @@ tasks.shadowJar {
     from(sourceSets.main.get().output)
     minimize {
         exclude(dependency("ch.qos.logback:.*:.*"))
+        exclude(dependency("com.kohlschutter.junixsocket:.*:.*"))
     }
     archiveFileName.set(project.findProperty("finalName") as String + ".jar")
     manifest {
