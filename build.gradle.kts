@@ -79,7 +79,7 @@ dependencies {
 allprojects {
     plugins.withType<KotlinPluginWrapper> {
         kotlin {
-            jvmToolchain(17)
+            jvmToolchain(11)
             explicitApi()
         }
     }
@@ -95,7 +95,7 @@ buildscript {
 
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
-    options.release.set(17)
+    options.release.set(11)
 }
 
 tasks.withType<AbstractArchiveTask>().configureEach {

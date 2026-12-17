@@ -210,10 +210,12 @@ class TrustManagerUtil
 	{
 		TrustManager[] jreTrustManagers = loadTrustManagers(null);
 
-		if (jreTrustManagers.length != 1 || !(jreTrustManagers[0] instanceof X509TrustManager delegate))
+		if (jreTrustManagers.length != 1 || !(jreTrustManagers[0] instanceof X509TrustManager))
 		{
 			return;
 		}
+
+		X509TrustManager delegate = (X509TrustManager) jreTrustManagers[0];
 
 		var trustManager = new X509TrustManager()
 		{
